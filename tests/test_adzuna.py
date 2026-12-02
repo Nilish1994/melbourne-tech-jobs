@@ -167,3 +167,26 @@ def test_single_attempt_valid_payload():
     assert client.fetch_page("Melbourne", 1, max_days_old=9, max_attempts=1) == []
     assert quota.acquire.call_count == 1
     sleep.assert_not_called()
+
+
+def test_title_search_asks_for_matching_titles_only():
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"results": [{"id": "1"}]})
+
+    client, quota, _ = make_client(handler)
+    assert client.title_search("  Full Stack Developer ", "Melbourne") == [{"id": "1"}]
+    params = requests[0].url.params
+    assert requests[0].url.path.endswith("/search/1")
+    assert params["title_only"] == "Full Stack Developer" and params["where"] == "Melbourne, Victoria, Australia"
+    assert "sort_dir" not in params and quota.acquire.call_count == 1
+
+
+@pytest.mark.parametrize("title", ["", "   ", None, "x" * 201])
+def test_title_search_rejects_bad_titles(title):
+    client, quota, _ = make_client(lambda request: httpx.Response(200, json={"results": []}))
+    with pytest.raises(ValueError):
+        client.title_search(title, "Melbourne")
+    assert quota.acquire.call_count == 0

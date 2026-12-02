@@ -81,6 +81,19 @@ class AdzunaClient:
             params["max_days_old"] = max_days_old
         if category is not None:
             params["category"] = category
+        return self._get(page, params, max_attempts)
+
+    def title_search(self, title, location, *, max_attempts=2):
+        """One page of adverts whose title matches `title`. Adzuna only returns adverts that are still open."""
+        if not isinstance(title, str) or not title.strip() or len(title) > 200:
+            raise ValueError("title must be a non-empty string of at most 200 characters")
+        if type(max_attempts) is not int or not 1 <= max_attempts <= 4:
+            raise ValueError("max_attempts must be between 1 and 4")
+        params = dict(app_id=self.app_id, app_key=self.app_key, where=f"{location}, Victoria, Australia",
+                      title_only=title.strip(), results_per_page=50, **{"content-type": "application/json"})
+        return self._get(1, params, max_attempts)
+
+    def _get(self, page, params, max_attempts):
         for attempt in range(max_attempts):
             self.quota.acquire()
             try:
