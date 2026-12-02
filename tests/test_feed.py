@@ -48,3 +48,52 @@ def test_feed_after_latest_cursor_is_empty(client):
     cursor = body["next_cursor"]
     after = client.get("/feed/jobs", params={"since": cursor["since"], "after_id": cursor["after_id"]}).json()
     assert after == {"items": [], "has_more": False, "next_cursor": None}
+
+
+class FakeAdzuna:
+    def __init__(self, results=None, error=None):
+        self.results, self.error, self.calls = results or [], error, []
+
+    def title_search(self, title, location):
+        self.calls.append((title, location))
+        if self.error:
+            raise self.error
+        return self.results
+
+
+def job_id(client, title="Python Developer 1"):
+    return next(i["id"] for i in client.get("/feed/jobs").json()["items"] if i["title"] == title)
+
+
+def check(client, adzuna, job):
+    from app.api.feed import adzuna_client
+    app.dependency_overrides[adzuna_client] = lambda: adzuna
+    return client.get(f"/feed/jobs/{job}/open").json()
+
+
+def test_open_when_adzuna_still_lists_the_advert(client):
+    adzuna = FakeAdzuna([{"id": "9"}, {"id": 1}])            # Adzuna ids may arrive as numbers
+    body = check(client, adzuna, job_id(client))
+    assert body["open"] is True and adzuna.calls == [("Python Developer 1", "Melbourne")]
+
+
+def test_closed_when_a_short_result_list_lacks_the_advert(client):
+    assert check(client, FakeAdzuna([{"id": "9"}]), job_id(client))["open"] is False
+
+
+def test_unknown_when_a_full_page_lacks_the_advert(client):
+    body = check(client, FakeAdzuna([{"id": str(n)} for n in range(100, 150)]), job_id(client))
+    assert body["open"] is None and "too many" in body["reason"]
+
+
+def test_unknown_when_adzuna_fails_or_is_not_configured(client):
+    from app.services.quota import QuotaExceeded
+    from app.sources.adzuna import AdzunaError
+    for adzuna in (FakeAdzuna(error=AdzunaError("rate_limited", 429)), FakeAdzuna(error=QuotaExceeded("day")), None):
+        assert check(client, adzuna, job_id(client))["open"] is None
+
+
+def test_open_check_404s_for_unknown_jobs(client):
+    from app.api.feed import adzuna_client
+    app.dependency_overrides[adzuna_client] = lambda: FakeAdzuna()
+    assert client.get("/feed/jobs/00000000-0000-0000-0000-000000000000/open").status_code == 404
